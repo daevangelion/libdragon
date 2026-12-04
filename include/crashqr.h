@@ -25,11 +25,11 @@
  * |  27 |   4 | Status |
  * |  31 |   4 | Cause |
  * |  35 |   4 | EPC |
- * |  39 |   8 | EntryHi (at exception entry when the stash has it) |
+ * |  39 |   8 | EntryHi (at exception entry with #CRASHQR_F_STASH, else live at the capture) |
  * |  47 |   8 | Context (idem) |
  * |  55 |   4 | TLB code units loaded: bit n is the unit at 0xC1000000 + n * 0x80000 |
  * |  59 |   1 | flags (#CRASHQR_F_STASH ...) |
- * |  60 |   1 | exception vector: 0 0x000, 1 0x080, 2 0x100, 3 0x180 |
+ * |  60 |   1 | exception vector (with #CRASHQR_F_STASH): 0 0x000, 1 0x080, 2 0x100, 3 0x180 |
  * |  61 |   1 | exceptions taken since boot (not interrupts, syscalls or CpU), saturated |
  * |  62 |   1 | TLB entries with a valid half |
  * |  63 |   1 | TLB code unit slot of the PC, else of RA, else the lowest loaded; 0xFF none |
@@ -53,9 +53,11 @@
  * by a TLB probe, so they cannot fault. #crashqr_backtrace is the exception:
  * it uses libdragon's backtrace engine.
  *
- * The inspector (debug builds) captures a record for every crash it shows
- * and draws the symbol on its "Crash QR" page (START switches to it and
- * back). An application with its own fatal screen calls #crashqr_capture
+ * The inspector (debug builds) captures a record for every crash it shows,
+ * logs it without frames, and draws the symbol on its "Crash QR" page (START
+ * switches to it and back). The application hook and the frame walk run
+ * after its first frame; when one faults, the inspector goes on without it.
+ * An application with its own fatal screen calls #crashqr_capture
  * (or #crashqr_save_regs first, outside an exception), fills in its walk,
  * then #crashqr_text and #crashqr_draw.
  */
@@ -98,12 +100,12 @@ enum {
 
 /** @brief Record flags. */
 enum {
-    CRASHQR_F_STASH = 1u << 0,          ///< the exception-entry stash matched this exception
-    CRASHQR_F_NESTED = 1u << 1,         ///< another exception was taken after it
+    CRASHQR_F_STASH = 1u << 0,          ///< the exception-entry stash matched this exception (EPC and ExcCode)
+    CRASHQR_F_NESTED = 1u << 1,         ///< another exception was taken after it (the older stash slot matched)
     CRASHQR_F_PC_MAPPED = 1u << 2,      ///< a TLB probe of the PC found an entry
     CRASHQR_F_UNIT_MAPPED = 1u << 3,    ///< a TLB probe of the unit's first page found a valid entry
     CRASHQR_F_EPC_WORDS = 1u << 4,      ///< epc_words were read
-    CRASHQR_F_EXL = 1u << 7,            ///< the next exception had the same EPC (taken with EXL set: inferred)
+    CRASHQR_F_REPEAT = 1u << 7,         ///< the exception before it had the same EPC and ExcCode
 };
 
 /** @brief One TLB entry as TLBR returns it; index 0xFF is none. */
@@ -134,7 +136,8 @@ typedef struct crashqr_s {
  *
  * It may set build_id/build_len, message, app_unit and extra/nextra (and
  * change any other field). It runs on the crash path: no allocation, no
- * blocking, no ROM access.
+ * blocking, no ROM access. The inspector runs it after its first frame is on
+ * the screen (a fault in it leaves the record as captured).
  */
 typedef void (*crashqr_hook_t)(crashqr_t *rec);
 

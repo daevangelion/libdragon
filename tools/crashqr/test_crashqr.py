@@ -295,6 +295,16 @@ def main():
     for bad in ["A" * (CHARS + 1), "lower", "A\tB", "A~", "é"]:
         if draw(exe, [bad])[0][0]:
             raise AssertionError(f"encoder accepted {bad!r}")
+    # Decoder input: a wrapped or padded text decodes the same; a truncated one is rejected.
+    whole = record_texts[0]
+    if decode.parse(f"  {whole[:100]}\r\n{whole[100:200]}\n\t{whole[200:]}\n ") != decode.parse(whole):
+        raise AssertionError("decoder: a wrapped, padded text parsed differently")
+    try:
+        decode.parse(whole[:-1])
+    except decode.DecodeError:
+        pass
+    else:
+        raise AssertionError("decoder accepted a text without its closing '.'")
     print(f"crashqr PASS: {stats.symbols} symbols ({len(texts)} text, {len(record_texts)} records) bit-exact against segno "
           f"({stats.shipped_equal} equal to segno as shipped, {stats.aligned} byte-aligned-terminator cases equal with its "
           f"padding corrected), decoded equal by zxing-cpp {stats.zxing} and OpenCV {stats.opencv}; {len(sample)} 6x3 "

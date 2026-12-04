@@ -284,7 +284,9 @@ id, which `tlbcode pack` writes into the ELF, else of the GNU build id that
 packing and painting allocate nothing and read no ROM.
 
 - The inspector shows the symbol on its "Crash QR" page; START switches to it
-  and back.
+  and back. It logs the record (`crashqr:`) before anything that can fault;
+  the application hook and the frame walk run after its first frame, and a
+  fault in either leaves the record without it.
 - A program with its own fatal screen calls `crashqr_capture()` with the
   exception's registers (or `crashqr_save_regs()` first, outside an
   exception), adds its walk (`crashqr_backtrace()` or its own), then

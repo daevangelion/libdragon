@@ -43,7 +43,7 @@ EXCCODE = {0: "Int interrupt", 1: "Mod TLB modification", 2: "TLBL TLB miss (loa
            15: "FPE floating point", 23: "Watch"}
 UNIT_BASE = 0xC1000000
 UNIT_STRIDE = 0x80000
-FLAGS = [(0, "stash"), (1, "nested"), (2, "pc-mapped"), (3, "unit-mapped"), (4, "epc-words"), (7, "exl-already-set")]
+FLAGS = [(0, "stash"), (1, "nested"), (2, "pc-mapped"), (3, "unit-mapped"), (4, "epc-words"), (7, "repeat")]
 GPRS = [i for i in range(1, 32) if i not in (26, 27)]
 VECTORS = {0: "0x000 (TLB refill, 32-bit)", 1: "0x080 (TLB refill, 64-bit)", 2: "0x100 (cache error)", 3: "0x180 (general)"}
 
@@ -86,7 +86,9 @@ def frame_address(code):
 
 def parse(text):
     """The facts of one "LDCR.<format>.<base45>." text as a dict."""
-    text = text.strip("\r\n")
+    # Line breaks and tabs are not in the alphabet (a reader may wrap the
+    # text); the space is, so spaces go only at the ends.
+    text = re.sub(r"[\t\n\v\f\r]", "", text).strip(" ")
     start = text.find(PREFIX)
     if start < 0:
         raise DecodeError("no LDCR prefix: this is not a libdragon crash QR text")
@@ -96,8 +98,9 @@ def parse(text):
     if match.group(1) != "1":
         raise DecodeError(f"unsupported record format {match.group(1)}; this tool reads 1")
     body = text[start + match.end():]
-    if body.endswith("."):
-        body = body[:-1]
+    if not body.endswith("."):
+        raise DecodeError("no closing '.': the text is truncated")
+    body = body[:-1]
     body = base45_decode(body)
     if len(body) < FIXED:
         raise DecodeError(f"record has {len(body)} bytes, need at least {FIXED}")
@@ -322,9 +325,12 @@ def report(facts, symbols):
     out(f"SR        {facts['sr']:08X}")
     out(f"Cause     {facts['cause']:08X}" + ("  (branch delay slot)" if facts["cause"] & 0x80000000 else ""))
     out(f"EPC       {facts['epc']:08X}" + (f"  {place(symbols, facts['epc'])}" if facts["epc"] != facts["pc"] else ""))
-    out(f"EntryHi   {facts['entryhi']:016X}")
-    out(f"Context   {facts['context']:016X}")
-    out(f"flags     {', '.join(facts['flag_names']) or 'none'}   vector {VECTORS.get(facts['vec'], facts['vec'])}   "
+    stashed = "stash" in facts["flag_names"]
+    when = "at exception entry" if stashed else "live at the capture"
+    out(f"EntryHi   {facts['entryhi']:016X}  ({when})")
+    out(f"Context   {facts['context']:016X}  ({when})")
+    vector = f"   vector {VECTORS.get(facts['vec'], facts['vec'])}" if stashed else ""
+    out(f"flags     {', '.join(facts['flag_names']) or 'none'}{vector}   "
         f"exceptions {facts['exc_count']}   TLB entries valid {facts['tlb_valid']}")
     mask = facts["units_mask"]
     names = [symbols.units[s][0] if symbols and s in symbols.units else f"slot{s}" for s in range(32) if mask >> s & 1]
@@ -389,7 +395,14 @@ def main(argv=None):
         print(report(facts, None))
         print(f"symbols   unavailable: {error}", file=sys.stderr)
         return 2
-    print(report(facts, symbols))
+    try:
+        shown = report(facts, symbols)
+    except (subprocess.CalledProcessError, OSError) as error:
+        print(report(facts, None))
+        detail = error.stderr.strip() if isinstance(error, subprocess.CalledProcessError) and error.stderr else error
+        print(f"symbols   unavailable: {symbols.elf}: binutils failed: {detail}", file=sys.stderr)
+        return 2
+    print(shown)
     return 0
 
 

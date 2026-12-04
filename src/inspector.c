@@ -81,6 +81,24 @@ static bool page_scroll_on;
 /** @brief The crash record shown on the Crash QR page (captured on entry). */
 static crashqr_t crash_qr;
 static char crash_qr_message[64];
+/** @brief The application hook (crashqr_capture.c): the inspector runs it after its first frame. */
+extern crashqr_hook_t __crashqr_hook;
+/** @brief Steps that run after the first frame and may fault (crashqr_late,
+ *  the backtrace of the exception page): running, done, faulted. */
+enum { LATE_HOOK = 1, LATE_WALK = 2, LATE_BACKTRACE = 4 };
+static uint8_t late_running, late_done, late_faulted;
+/** @brief The exception the inspector shows (kept for a fault in a late step). */
+static exception_t *inspector_ex;
+/** @brief The inspector's framebuffers (fb[1] none when only one fits). */
+static surface_t fb[2];
+static int fbidx;
+
+/** @brief Frames of assertion and C++ exception plumbing, after the exception
+ *  handler's frame (the first is the one holding the syscall). */
+static int plumbing_frames(void)
+{
+    return inspector_mode == MODE_ASSERTION ? 2 : inspector_mode == MODE_CPP_EXCEPTION ? 5 : 0;
+}
 
 const char *__mips_gpr[34] = {
 	"zr", "at", "v0", "v1", "a0", "a1", "a2", "a3",
@@ -424,7 +442,7 @@ static void inspector_page_exception(surface_t *disp, exception_t* ex, joypad_bu
         if (__kernel) {
             printf("\aWThread:\n    %s\n\n", kthread_current()->name);
         }
-        bt_skip = 2;
+        bt_skip = plumbing_frames();
         break;
     }
     case MODE_CPP_EXCEPTION: {
@@ -439,7 +457,7 @@ static void inspector_page_exception(surface_t *disp, exception_t* ex, joypad_bu
         if (__kernel) {
             printf("\aWThread:\n    %s\n\n", kthread_current()->name);
         }
-        bt_skip = 5;
+        bt_skip = plumbing_frames();
         break;
     }
     }
@@ -448,10 +466,16 @@ static void inspector_page_exception(surface_t *disp, exception_t* ex, joypad_bu
 
     if (backtrace_count++ == 0)
         return;
+    if (late_faulted & LATE_BACKTRACE) {
+        printf("\aWBacktrace: the walk faulted.\n");
+        return;
+    }
 
     void *bt[32];
+    late_running = LATE_BACKTRACE;
     int n = backtrace(bt, 32);
     inspector_print_backtrace(bt, n, bt_skip, backtrace_count == 2);
+    late_running = 0;
 }
 
 static void inspector_page_gpr(surface_t *disp, exception_t* ex, joypad_buttons_t *key_pressed) {
@@ -660,6 +684,8 @@ static void inspector_page_crashqr(surface_t *disp, exception_t* ex, joypad_butt
     printf("PC %08lx\n", (unsigned long)crash_qr.pc);
     printf("RA %08lx\n", (unsigned long)crash_qr.ra);
     printf("Frames %u\n\n", crash_qr.nframes);
+    if (late_faulted & LATE_WALK) printf("The frame walk\nfaulted.\n\n");
+    if (late_faulted & LATE_HOOK) printf("The app hook\nfaulted.\n\n");
     if (crash_qr.build_len) {
         printf("Build id:\n ");
         for (unsigned i = 0; i < crash_qr.build_len; i++) {
@@ -686,15 +712,55 @@ inspector_page_t inspector_pages[16] = {
     inspector_page_threads,
 };
 
+/* The application hook and the frame walk can fault (a bad hook, a corrupt
+ * stack): each runs once, after a first frame showed the record without them;
+ * a fault in one re-enters the inspector, which goes on without it (as for
+ * the exception page's backtrace). */
+static void crashqr_late(exception_t *ex)
+{
+    if (!(late_done & LATE_HOOK)) {
+        late_done |= LATE_HOOK;
+        if (__crashqr_hook) { late_running = LATE_HOOK; __crashqr_hook(&crash_qr); }
+    }
+    if (!(late_done & LATE_WALK)) {
+        late_done |= LATE_WALK;
+        late_running = LATE_WALK;
+        crashqr_backtrace(&crash_qr, ex->regs);
+        // Start at the origin: drop the assertion or C++ exception plumbing
+        // (the PC is in the first of them; frames are call sites after it).
+        int skip = plumbing_frames() - 1;
+        if (skip > 0) {
+            int n = crash_qr.nframes > skip ? crash_qr.nframes - skip : 0;
+            memmove(crash_qr.frames, crash_qr.frames + skip, n * sizeof(crash_qr.frames[0]));
+            crash_qr.nframes = n;
+        }
+    }
+    late_running = 0;
+}
+
+__attribute__((noreturn))
+static void inspector_show(exception_t* ex);
+
 __attribute__((noreturn))
 static void inspector(exception_t* ex, enum Mode mode) {
     static bool in_inspector = false;
-    if (in_inspector) abort();
+    if (in_inspector) {
+        if (late_running) {
+            late_faulted |= late_running;
+            late_running = 0;
+            inspector_show(inspector_ex);
+        }
+        abort();
+    }
     in_inspector = true;
     inspector_mode = mode;
+    inspector_ex = ex;
 
     // Capture the crash record first, before anything below touches the TLB
-    // registers or the stack frames (the walk is added after the first frame).
+    // registers or the stack frames (the application hook and the walk come
+    // after the first frame: crashqr_late).
+    crashqr_hook_t hook = __crashqr_hook;
+    __crashqr_hook = NULL;
     switch (mode) {
     case MODE_EXCEPTION:
         crashqr_capture(&crash_qr, CRASHQR_EXCEPTION, ex->regs, ex->info);
@@ -710,6 +776,13 @@ static void inspector(exception_t* ex, enum Mode mode) {
     case MODE_CPP_EXCEPTION:
         crashqr_capture(&crash_qr, CRASHQR_ERROR, ex->regs, (const char*)(uint32_t)ex->regs->gpr[5]);
         break;
+    }
+    __crashqr_hook = hook;
+    {
+        // The record as it is now reaches the log even if nothing below works.
+        char text[CRASHQR_CHARS + 1];
+        crashqr_text(text, &crash_qr);
+        debugf("crashqr: %s\n", text);
     }
 
     if (__kernel) {
@@ -765,8 +838,6 @@ static void inspector(exception_t* ex, enum Mode mode) {
 	
     // Try to allocate two framebuffers. We might be out of memory though,
     // so be happy with a single framebuffer if that fails.
-    int fbidx = 0;
-    surface_t fb[2] = {0};
     fb[0] = surface_alloc(FMT_RGBA16, 640, 240);
     if (fb[0].buffer != NULL) {
         fb[1] = surface_alloc(FMT_RGBA16, 640, 240);
@@ -781,6 +852,12 @@ static void inspector(exception_t* ex, enum Mode mode) {
 
 	hook_stdio_calls(&(stdio_t){ NULL, inspector_stdout, NULL });
 
+    inspector_show(ex);
+}
+
+/* The page loop; entered again after a fault in a late step. */
+__attribute__((noreturn))
+static void inspector_show(exception_t* ex) {
     bool first_frame = true;
     sys_version_t version = {0};
     joypad_buttons_t key_old = {0};
@@ -868,9 +945,9 @@ static void inspector(exception_t* ex, enum Mode mode) {
             first_frame = false;
             // parse version information once
             sys_get_version(&version);
-            // The walk can fault on a corrupt stack: it comes after a first
-            // frame showed the basic information.
-            crashqr_backtrace(&crash_qr, ex->regs);
+            // The application hook and the walk can fault: they come after a
+            // first frame showed the basic information.
+            crashqr_late(ex);
             continue;
         }
 

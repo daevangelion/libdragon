@@ -71,11 +71,11 @@ inthandler:
 	# Exception-entry stash for the crash QR record (crashqr_capture.c
 	# crashqr_stash_t): for an exception that is not an interrupt, a system
 	# call or coprocessor-unusable (taken in normal operation), record the
-	# vector (k1, set by the vector stub), EPC, Context and EntryHi into slot
-	# (count-1)&1 of the last two, and count it. The handler and the code
+	# vector (k1, set by the vector stub), EPC, Context, EntryHi and Cause into
+	# slot (count-1)&1 of the last two, and count it. The handler and the code
 	# before a crash report may change EntryHi and Context (TLB probes).
 	# Layout: count 0, scratch 4, slot n at 16 + 32n { vec 0, epc 4,
-	# context 8, entryhi 16 }.
+	# context 8, entryhi 16, cause 24 }.
 	mfc0 k0, C0_CAUSE
 	nop
 	andi k0, k0, CAUSE_EXC_MASK
@@ -108,6 +108,9 @@ inthandler:
 	dmfc0 k0, $10
 	nop
 	sd k0, 16(k1)
+	mfc0 k0, C0_CAUSE
+	nop
+	sw k0, 24(k1)
 1:
 
 	# Read BadVAddr before anything else can modify it. K1 is free to use here
