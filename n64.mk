@@ -107,6 +107,9 @@ N64_RSPASFLAGS = -march=mips1 -mabi=32 -Wa,--fatal-warnings -I$(N64_INCLUDEDIR)
 N64_LDFLAGS = -g -L$(N64_LIBDIR) -ldragon -lm -ldragonsys -T$(N64_LINKSCRIPT) --gc-sections --wrap __do_global_ctors
 ifeq ($(N64_TLBCODE),1)
 N64_LDFLAGS := -L$(BUILD_DIR) $(N64_LDFLAGS) --emit-relocs
+else
+# The GNU build id note (n64.ld): the crash QR record's build id.
+N64_LDFLAGS += --build-id
 endif
 N64_DSOLDFLAGS = --emit-relocs --unresolved-symbols=ignore-all --nmagic -T$(N64_LIBDIR)/dso.ld
 ifneq ($(filter 1 2,$(LIBDRAGON_PREVIEW)),)

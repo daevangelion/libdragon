@@ -279,8 +279,9 @@ Cause, EPC, EntryHi and Context as they were at exception entry (a stash in
 `inthandler.S`), 29 registers, the words at EPC, the TLB entries mapping the
 PC and the current TLB code unit, the loaded units, up to 7 frames, the
 message and the build id (by default the first 8 bytes of the TLB code build
-id, which `tlbcode pack` writes into the ELF). Capture, packing and painting
-allocate nothing and read no ROM.
+id, which `tlbcode pack` writes into the ELF, else of the GNU build id that
+`n64.mk` links into every other program: `n64.ld` keeps the note). Capture,
+packing and painting allocate nothing and read no ROM.
 
 - The inspector shows the symbol on its "Crash QR" page; START switches to it
   and back.
@@ -291,7 +292,8 @@ allocate nothing and read no ROM.
   program's fields: a build id of its own, the message, an overlay id, up to
   four words.
 - `crashqr-decode TEXT` (or `--image photo.jpg`) prints the facts and, with
-  `--elf FILE` or `--elf-dir DIR` (ELFs named `<build id>.elf`), the function
+  `--elf FILE` or `--elf-dir DIR` (ELFs named `<build id>.elf`, or the
+  `*.elf` in DIR that carries the id, e.g. the build directory), the function
   and source line of the PC, the RA's call site and every frame, and the code
   unit of each address. Keep the ELF of every ROM you hand out.
 - `make -C tools test-crashqr PYTHON=<venv>/bin/python` checks the encoder

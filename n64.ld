@@ -43,6 +43,12 @@ SECTIONS {
         __text_end  = .;
     } :main
 
+    /* GNU build id (ld --build-id): the crash QR record's default build id. */
+    .note.gnu.build-id : {
+        __build_id_start = .;
+        KEEP(*(.note.gnu.build-id))
+        __build_id_end = .;
+    }
    .eh_frame_hdr : { *(.eh_frame_hdr) }
    .eh_frame : { 
         __EH_FRAME_BEGIN__ = .; /* Define symbol for accessing eh_frame section */

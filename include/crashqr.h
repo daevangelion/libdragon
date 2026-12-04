@@ -18,7 +18,7 @@
  * |   0 |   1 | kind: 1 exception, 2 assertion, 3 error |
  * |   1 |   1 | bits 7-5 frame count, bits 4-0 Cause.ExcCode (exceptions) |
  * |   2 |   1 | build id length in bytes (0 to 8) |
- * |   3 |   8 | build id (the first bytes of the TLB code build id by default) |
+ * |   3 |   8 | build id (by default the first bytes of the TLB code build id, else of the GNU build id) |
  * |  11 |   4 | PC (EPC, + 4 for a fault in a branch delay slot) |
  * |  15 |   4 | RA ($ra, or the app's return address for errors) |
  * |  19 |   8 | BadVAddr as saved at exception entry |

@@ -9,9 +9,11 @@ screenshot instead (needs the Python modules zxing-cpp or opencv-python with
 Pillow; TEXT needs neither).
 
 The ELF is --elf, else the build id's file in --elf-dir (default
-$CRASHQR_ELF_DIR): <id>.elf, or any *.elf under <id>/. The build id is the
-record's (the first 8 bytes of the TLB code build id unless the program set
-its own). Functions and source lines come from mips64-elf-addr2line in
+$CRASHQR_ELF_DIR): <id>.elf, or any *.elf under <id>/, or the *.elf in the
+directory that carries the id. The build id is the record's (the first 8
+bytes of the TLB code build id, else of the GNU build id that n64.mk links
+into every other program, unless the program set its own). Functions and
+source lines come from mips64-elf-addr2line in
 $N64_GCCPREFIX/bin, else $N64_INST/bin, else PATH (or --addr2line); without
 an ELF the facts are still printed (exit status 2).
 
@@ -182,7 +184,30 @@ def find_elf(build, elf, folder):
             found = sorted(sub.glob("*.elf"))
             if found:
                 return found[0]
+    for candidate in sorted(folder.glob("*.elf")):
+        if build.lower() in elf_build_ids(candidate.read_bytes()):
+            return candidate
     raise DecodeError(f"no ELF for build {build} in {folder}: pass --elf")
+
+
+def elf_build_ids(data):
+    """The record build ids (8 bytes, hex) a big-endian ELF32 carries: .tlbcode_id, the GNU build id note."""
+    if data[:4] != b"\x7fELF" or data[4:6] != b"\x01\x02":
+        return set()
+    word = lambda at, n=4: int.from_bytes(data[at:at + n], "big")
+    shoff, shentsize, shnum, shstrndx = word(32), word(46, 2), word(48, 2), word(50, 2)
+    header = lambda i: (word(shoff + i * shentsize), word(shoff + i * shentsize + 16), word(shoff + i * shentsize + 20))
+    names = header(shstrndx)[1]
+    ids = set()
+    for i in range(shnum):
+        name_at, offset, size = header(i)
+        name = data[names + name_at:data.find(b"\0", names + name_at)]
+        body = data[offset:offset + size]
+        if name == b".tlbcode_id" and len(body) >= 8:
+            ids.add(body[:8].hex())
+        elif name == b".note.gnu.build-id" and len(body) >= 24 and body[:4] == b"\0\0\0\4" and body[12:16] == b"GNU\0":
+            ids.add(body[16:24].hex())
+    return ids
 
 
 def tool(prefix, name):
@@ -219,10 +244,8 @@ class Symbols:
         return out
 
     def contains_build(self, build):
-        raw = bytes.fromhex(build)
         data = Path(self.elf).read_bytes()
-        ident = self.sections.get(".tlbcode_id")
-        if ident and data[ident[2]:ident[2] + len(raw)] == raw:
+        if build.lower() in elf_build_ids(data):
             return True
         return build.upper().encode() in data or build.lower().encode() in data
 
@@ -346,7 +369,7 @@ def main(argv=None):
     parser.add_argument("--image", type=Path, help="read the QR symbol from this photograph or screenshot")
     parser.add_argument("--elf", type=Path, help="the ELF of the crashed build")
     parser.add_argument("--elf-dir", default=os.environ.get("CRASHQR_ELF_DIR"),
-                        help="directory of ELFs named <build id>.elf")
+                        help="directory of ELFs: <build id>.elf, <build id>/*.elf or any *.elf carrying the id")
     parser.add_argument("--addr2line")
     parser.add_argument("--json", action="store_true", help="print the parsed facts as JSON, no symbols")
     args = parser.parse_args(argv)

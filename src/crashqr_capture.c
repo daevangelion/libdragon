@@ -40,6 +40,9 @@ extern crashqr_stash_t __crashqr_stash;
 
 /* TLB code build id (n64_tlbcode.ld; tlbcode pack fills it). */
 extern const uint8_t __tlbcode_build_id[] __attribute__((weak));
+/* The GNU build id note (n64.ld; ld --build-id, n64.mk passes it). */
+extern const uint8_t __build_id_start[] __attribute__((weak));
+extern const uint8_t __build_id_end[] __attribute__((weak));
 
 #define UNIT_BASE 0xc1000000u
 #define UNIT_SLOTS 32u
@@ -160,6 +163,14 @@ void crashqr_capture(crashqr_t *rec, int kind, const reg_block_t *regs, const ch
     if (__tlbcode_build_id) {
         memcpy(rec->build_id, __tlbcode_build_id, 8);
         for (i = 0; i < 8; ++i) if (rec->build_id[i]) { rec->build_len = 8; break; }
+    }
+    if (!rec->build_len && __build_id_start && __build_id_end - __build_id_start >= 24) {
+        /* Elf32_Nhdr: namesz 4 ("GNU\0"), descsz, type 3 (NT_GNU_BUILD_ID), then the id. */
+        const uint32_t *note = (const uint32_t *)__build_id_start;
+        if (note[0] == 4 && note[1] >= 8 && note[2] == 3) {
+            memcpy(rec->build_id, __build_id_start + 16, 8);
+            rec->build_len = 8;
+        }
     }
     if (hook) hook(rec);
 }

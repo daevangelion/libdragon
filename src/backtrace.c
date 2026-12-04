@@ -262,6 +262,27 @@ bool __bt_analyze_func(bt_func_t *func, uint32_t *ptr, uint32_t func_start, bool
     return true;
 }
 
+/**
+ * @brief Start of the function holding ra, from the symbol table (0 when unknown).
+ *
+ * An interrupted function might be a leaf, for which no stack frame can be found:
+ * knowing where it starts stops the prologue scan there.
+ */
+static uint32_t func_start_of(uint32_t *ra)
+{
+    symtable_header_t symt = symt_open(ra);
+    if (symt.head[0]) {
+        symtable_entry_t alignas(8) entry;
+        if (symt_find_symbol(&symt, (uint32_t)ra, &entry, 1)) {
+            #if BACKTRACE_DEBUG
+            debugf("Found interrupted function start address: %08lx\n", (uint32_t)ra - entry.func_off);
+            #endif
+            return (uint32_t)ra - entry.func_off;
+        }
+    }
+    return 0;
+}
+
 static void backtrace_foreach(void (*cb)(void *arg, void *ptr), void *arg, uint32_t *ra, uint32_t *sp, uint32_t *fp, uint32_t *exception_ra)
 {
     /*
@@ -280,7 +301,9 @@ static void backtrace_foreach(void (*cb)(void *arg, void *ptr), void *arg, uint3
     debugf("backtrace: start\n"); 
     #endif
 
-    uint32_t func_start = 0;            // Start of the current function (when known)
+    // Start of the current function (when known). With exception_ra, ra is an
+    // interrupted function, as after an exception frame below.
+    uint32_t func_start = exception_ra ? func_start_of(ra) : 0;
 
     // Start calling the callback for the backtrace entry point
     cb(arg, ra);
@@ -363,18 +386,7 @@ static void backtrace_foreach(void (*cb)(void *arg, void *ptr), void *arg, uint3
 
                 // The next frame might be a leaf function, for which we will not be able
                 // to find a stack frame. It is useful to try finding the function start.
-                // Try to open the symbol table: if we find it, we can search for the start
-                // address of the function.
-                symtable_header_t symt = symt_open(ra);
-                if (symt.head[0]) {
-                    symtable_entry_t alignas(8) entry;
-                    if (symt_find_symbol(&symt, (uint32_t)ra, &entry, 1)) {
-                        func_start = (uint32_t)ra - entry.func_off;
-                        #if BACKTRACE_DEBUG
-                        debugf("Found interrupted function start address: %08lx\n", func_start);
-                        #endif
-                    }
-                }
+                func_start = func_start_of(ra);
             }   break;
             case BT_LEAF:
                 ra = exception_ra - 2;
