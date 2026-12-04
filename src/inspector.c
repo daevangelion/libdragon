@@ -725,15 +725,12 @@ static void crashqr_late(exception_t *ex)
     if (!(late_done & LATE_WALK)) {
         late_done |= LATE_WALK;
         late_running = LATE_WALK;
-        crashqr_backtrace(&crash_qr, ex->regs);
-        // Start at the origin: drop the assertion or C++ exception plumbing
-        // (the PC is in the first of them; frames are call sites after it).
-        int skip = plumbing_frames() - 1;
-        if (skip > 0) {
-            int n = crash_qr.nframes > skip ? crash_qr.nframes - skip : 0;
-            memmove(crash_qr.frames, crash_qr.frames + skip, n * sizeof(crash_qr.frames[0]));
-            crash_qr.nframes = n;
-        }
+        // Every mode's registers are an exception's (asserts and C++
+        // exceptions raise a syscall). Start at the origin: drop the
+        // assertion or C++ exception plumbing (the PC is in the first of
+        // them; frames are call sites after it).
+        int skip = plumbing_frames();
+        crashqr_backtrace(&crash_qr, ex->regs, true, skip > 1 ? skip - 1 : 0);
     }
     late_running = 0;
 }

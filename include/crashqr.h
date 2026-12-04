@@ -82,6 +82,8 @@ extern "C" {
 #define CRASHQR_CHARS 483u
 /** @brief Frames a record holds at most. */
 #define CRASHQR_FRAMES 7u
+/** @brief Call sites #crashqr_backtrace drops at most before the first frame. */
+#define CRASHQR_SKIP_MAX 8u
 /** @brief Application words a record holds at most. */
 #define CRASHQR_EXTRA 4u
 /** @brief Bytes of the fixed part of the record. */
@@ -170,14 +172,22 @@ void crashqr_save_regs(reg_block_t *regs);
 /**
  * @brief Fill rec->frames with libdragon's backtrace engine.
  *
- * Starts at rec->pc with the stack of regs (an exception's registers when
- * rec->kind is #CRASHQR_EXCEPTION). Unlike the rest of this module it may
- * read the symbol table in ROM (to step over a nested interrupt frame).
+ * Starts at rec->pc with the stack of regs. Unlike the rest of this module it
+ * may read the symbol table in ROM (to find a function's start and to step
+ * over a nested interrupt frame).
  * Applications with their own walker set rec->frames and rec->nframes instead.
  *
+ * @param rec           The record (pc and kind set by #crashqr_capture)
+ * @param regs          The registers given to #crashqr_capture
+ * @param interrupted   regs are an exception's (exception_t::regs, whatever
+ *                      the record's kind; false for #crashqr_save_regs): its
+ *                      RA walks on from a leaf function at the PC
+ * @param skip          call sites to drop first (up to #CRASHQR_SKIP_MAX): the
+ *                      plumbing between the PC and the origin of an assertion
+ *                      or error, so that the frames start at the origin
  * @return the number of frames stored
  */
-int crashqr_backtrace(crashqr_t *rec, const reg_block_t *regs);
+int crashqr_backtrace(crashqr_t *rec, const reg_block_t *regs, bool interrupted, unsigned skip);
 
 /**
  * @brief Write the symbol text of a record.
