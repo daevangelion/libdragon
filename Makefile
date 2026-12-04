@@ -42,6 +42,10 @@ LIBDRAGON_OBJS += \
 	$(BUILD_DIR)/interrupt.o \
 	$(BUILD_DIR)/backtrace.o \
 	$(BUILD_DIR)/symtable.o \
+	$(BUILD_DIR)/crashqr.o \
+	$(BUILD_DIR)/crashqr_capture.o \
+	$(BUILD_DIR)/crashqr_regs.o \
+	$(BUILD_DIR)/crashqr_backtrace.o \
 	$(BUILD_DIR)/dir.o \
 	$(BUILD_DIR)/inthandler.o \
 	$(BUILD_DIR)/entrypoint.o \

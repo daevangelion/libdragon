@@ -270,6 +270,34 @@ stops after 24 frames, unloads the FMV unit, then reallocates and touches the
 released memory. Emulator load timings are not hardware measurements: ares
 models PI at fixed speed and has no micro-TLB.
 
+## Crash QR code
+
+A crash on a console without a debug link ends in a photograph. `crashqr.h`
+turns the facts of a crash into one QR code (version 13-M, 483 characters,
+`LDCR.1.<base-45 record>.`): kind and cause, PC, RA, BadVAddr, Status,
+Cause, EPC, EntryHi and Context as they were at exception entry (a stash in
+`inthandler.S`), 29 registers, the words at EPC, the TLB entries mapping the
+PC and the current TLB code unit, the loaded units, up to 7 frames, the
+message and the build id (by default the first 8 bytes of the TLB code build
+id, which `tlbcode pack` writes into the ELF). Capture, packing and painting
+allocate nothing and read no ROM.
+
+- The inspector shows the symbol on its "Crash QR" page; START switches to it
+  and back.
+- A program with its own fatal screen calls `crashqr_capture()` with the
+  exception's registers (or `crashqr_save_regs()` first, outside an
+  exception), adds its walk (`crashqr_backtrace()` or its own), then
+  `crashqr_text()` and `crashqr_draw()`. `crashqr_set_hook()` adds the
+  program's fields: a build id of its own, the message, an overlay id, up to
+  four words.
+- `crashqr-decode TEXT` (or `--image photo.jpg`) prints the facts and, with
+  `--elf FILE` or `--elf-dir DIR` (ELFs named `<build id>.elf`), the function
+  and source line of the PC, the RA's call site and every frame, and the code
+  unit of each address. Keep the ELF of every ROM you hand out.
+- `make -C tools test-crashqr PYTHON=<venv>/bin/python` checks the encoder
+  bit for bit against `segno` and decodes every symbol with zxing-cpp and
+  OpenCV (`numpy segno zxing-cpp opencv-python-headless`).
+
 ## Upgrading libdragon
 
 Check the [ChangeLog](https://github.com/DragonMinded/libdragon/wiki/Stable-branch--Changelog)

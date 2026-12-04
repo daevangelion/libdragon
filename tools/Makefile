@@ -175,6 +175,18 @@ tlbcode-install:
 	install -m 0755 tlbcode.py $(INSTALLDIR)/bin/tlbcode
 tlbcode-clean:
 install: tlbcode-install
+all: crashqr
+.PHONY: crashqr crashqr-install crashqr-clean test-crashqr
+crashqr:
+crashqr-install:
+	mkdir -p $(INSTALLDIR)/bin
+	install -m 0755 crashqr/crashqr-decode.py $(INSTALLDIR)/bin/crashqr-decode
+crashqr-clean:
+install: crashqr-install
+# Host proof of the encoder: needs a Python with numpy, segno, zxing-cpp and
+# opencv-python-headless (PYTHON=<venv>/bin/python).
+test-crashqr:
+	$(or $(PYTHON),python3) crashqr/test_crashqr.py
 install: $(foreach tool,$(TOOLS),$(tool)-install)
 clean: $(foreach tool,$(TOOLS),$(tool)-clean) common-clean
 	rm -f ${n64tool_OBJS} ${n64metadata_OBJS} ${n64sym_OBJS} ${n64symdump_OBJS} ${ed64romconfig_OBJS} 

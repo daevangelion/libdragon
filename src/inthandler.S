@@ -12,19 +12,25 @@
 #include "regs.S"
 
 	.section .intvectors, "ax"
-	.set reorder
+	.set noreorder
 
+	# Each vector passes its number to inthandler in k1 (crash QR stash).
 	.org 0
 	j inthandler
+	ori k1, $0, 0
 
 	.org 0x80
 	j inthandler
+	ori k1, $0, 1
 
 	.org 0x100
 	j inthandler
+	ori k1, $0, 2
 
 	.org 0x180
 	j inthandler
+	ori k1, $0, 3
+	.set reorder
 
 
 	.section .text
@@ -61,6 +67,48 @@ inthandler:
 #define STACK_FC31   (STACK_EPC+4)
 #define STACK_FPR    (STACK_FC31+4)
 #define STACK_BADVADDR (STACK_FPR+(32*8))
+
+	# Exception-entry stash for the crash QR record (crashqr_capture.c
+	# crashqr_stash_t): for an exception that is not an interrupt, a system
+	# call or coprocessor-unusable (taken in normal operation), record the
+	# vector (k1, set by the vector stub), EPC, Context and EntryHi into slot
+	# (count-1)&1 of the last two, and count it. The handler and the code
+	# before a crash report may change EntryHi and Context (TLB probes).
+	# Layout: count 0, scratch 4, slot n at 16 + 32n { vec 0, epc 4,
+	# context 8, entryhi 16 }.
+	mfc0 k0, C0_CAUSE
+	nop
+	andi k0, k0, CAUSE_EXC_MASK
+	beqz k0, 1f                     # interrupt
+	addiu k0, k0, -(8<<2)
+	beqz k0, 1f                     # system call
+	addiu k0, k0, -(3<<2)
+	beqz k0, 1f                     # coprocessor unusable
+	lui k0, %hi(__crashqr_stash)
+	addiu k0, k0, %lo(__crashqr_stash)
+	sw k1, 4(k0)
+	lw k1, 0(k0)
+	nop
+	addiu k1, k1, 1
+	sw k1, 0(k0)
+	addiu k1, k1, -1
+	andi k1, k1, 1
+	sll k1, k1, 5
+	addu k1, k1, k0
+	addiu k1, k1, 16
+	lw k0, 4(k0)
+	nop
+	sw k0, 0(k1)
+	mfc0 k0, C0_EPC
+	nop
+	sw k0, 4(k1)
+	dmfc0 k0, $4
+	nop
+	sd k0, 8(k1)
+	dmfc0 k0, $10
+	nop
+	sd k0, 16(k1)
+1:
 
 	# Read BadVAddr before anything else can modify it. K1 is free to use here
 	# (it is not saved: the vector stubs may have clobbered K0 already). BadVAddr
@@ -485,3 +533,10 @@ inthandler_end:
     .p2align 2
 	.global interrupt_exception_frame
     .lcomm interrupt_exception_frame, 4
+
+	# Crash QR exception-entry stash (crashqr_capture.c crashqr_stash_t).
+	.section .bss.__crashqr_stash, "aw", @nobits
+	.p2align 3
+	.global __crashqr_stash
+__crashqr_stash:
+	.space 80

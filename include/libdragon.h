@@ -71,6 +71,7 @@
 #include "rsp.h"
 #include "timer.h"
 #include "exception.h"
+#include "crashqr.h"
 #include "dir.h"
 #include "yuv.h"
 #include "subtitles.h"

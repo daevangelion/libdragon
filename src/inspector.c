@@ -22,6 +22,7 @@
 #include "mi.h"
 #include "emux.h"
 #include "tlbcode_internal.h"
+#include "crashqr.h"
 #include <stdio.h>
 #include <stdarg.h>
 #include <stdlib.h>
@@ -77,6 +78,9 @@ static int num_threads = 0;
 static int backtrace_count = 0;
 static int page_scroll_y = 0, page_scroll_max = 0;
 static bool page_scroll_on;
+/** @brief The crash record shown on the Crash QR page (captured on entry). */
+static crashqr_t crash_qr;
+static char crash_qr_message[64];
 
 const char *__mips_gpr[34] = {
 	"zr", "at", "v0", "v1", "a0", "a1", "a2", "a3",
@@ -440,6 +444,8 @@ static void inspector_page_exception(surface_t *disp, exception_t* ex, joypad_bu
     }
     }
 
+    printf("\aWPress START for the crash QR code.\n\n");
+
     if (backtrace_count++ == 0)
         return;
 
@@ -638,9 +644,41 @@ static void inspector_page_version(surface_t *disp, exception_t* ex, joypad_butt
     rompak_walk(version_walk, NULL);
 }
 
+/* The symbol fills the bottom right corner (modules of 6x3 pixels: 3x3 on a
+ * 320-wide screen) and the page skips the footer; the text stays left of it. */
+#define CRASHQR_XS 6u
+#define CRASHQR_YS 3u
+#define CRASHQR_X (640u - CRASHQR_EDGE * CRASHQR_XS)
+#define CRASHQR_Y (240u - CRASHQR_EDGE * CRASHQR_YS)
+
+static void inspector_page_crashqr(surface_t *disp, exception_t* ex, joypad_buttons_t *key_pressed)
+{
+    char text[CRASHQR_CHARS + 1];
+    unsigned n = crashqr_text(text, &crash_qr);
+    printf("Crash QR\n");
+    printf("Photograph the\ncode and decode\nit with\n\aGcrashqr-decode\aT\nand the ELF.\n\n");
+    printf("PC %08lx\n", (unsigned long)crash_qr.pc);
+    printf("RA %08lx\n", (unsigned long)crash_qr.ra);
+    printf("Frames %u\n\n", crash_qr.nframes);
+    if (crash_qr.build_len) {
+        printf("Build id:\n ");
+        for (unsigned i = 0; i < crash_qr.build_len; i++) {
+            printf("%02x", crash_qr.build_id[i]);
+            if (i == 3) printf("\n ");
+        }
+        printf("\n\n");
+    }
+    printf("START: back\n");
+    fflush(stdout);
+    crashqr_draw(disp->buffer, disp->stride / 2, CRASHQR_X, CRASHQR_Y, CRASHQR_XS, CRASHQR_YS,
+        text, n, 0x0001, 0xffff);
+    debugf("crashqr: %s\n", text);
+}
+
 /** @brief The inspector pages */
 inspector_page_t inspector_pages[16] = {
     inspector_page_exception,
+    inspector_page_crashqr,
     inspector_page_gpr,
     inspector_page_fpr,
     inspector_page_disasm,
@@ -654,6 +692,25 @@ static void inspector(exception_t* ex, enum Mode mode) {
     if (in_inspector) abort();
     in_inspector = true;
     inspector_mode = mode;
+
+    // Capture the crash record first, before anything below touches the TLB
+    // registers or the stack frames (the walk is added after the first frame).
+    switch (mode) {
+    case MODE_EXCEPTION:
+        crashqr_capture(&crash_qr, CRASHQR_EXCEPTION, ex->regs, ex->info);
+        break;
+    case MODE_ASSERTION: {
+        const char *failedexpr = (const char*)(uint32_t)ex->regs->gpr[4];
+        const char *msg = (const char*)(uint32_t)ex->regs->gpr[5];
+        va_list args = (va_list)(uint32_t)ex->regs->gpr[6];
+        if (msg) vsnprintf(crash_qr_message, sizeof(crash_qr_message), msg, args);
+        else snprintf(crash_qr_message, sizeof(crash_qr_message), "%s", failedexpr);
+        crashqr_capture(&crash_qr, CRASHQR_ASSERT, ex->regs, crash_qr_message);
+    }   break;
+    case MODE_CPP_EXCEPTION:
+        crashqr_capture(&crash_qr, CRASHQR_ERROR, ex->regs, (const char*)(uint32_t)ex->regs->gpr[5]);
+        break;
+    }
 
     if (__kernel) {
         // Reverse the order of the thread list, so that we show the oldest threads
@@ -737,6 +794,10 @@ static void inspector(exception_t* ex, enum Mode mode) {
     }
 
 	while (1) {
+        if (key_pressed.start) {
+            // One key to the crash QR page and back
+            page = inspector_pages[page] == inspector_page_crashqr ? 0 : 1;
+        }
         if (key_pressed.z || key_pressed.r) {
             // Do page wrapping logic from left
             page++;
@@ -777,18 +838,21 @@ static void inspector(exception_t* ex, enum Mode mode) {
         }
         page_scroll_on = false;
 
-        // Draw the footer
-        cursor_x = XSTART;
-        cursor_y = YEND + 2;
-        cursor_columns = 64;
-        graphics_draw_box(disp, 0, YEND, 640, 240-YEND, COLOR_TEXT);
-        graphics_set_color(COLOR_BACKGROUND, COLOR_TEXT);
-        int indent = 10 - (strlen(version.branch) + (version.dirty ? 1 : 0) + strlen(version.commit_date))/2;
-        for (int i = 0; i < indent; i++) putc(' ', stdout);
-		printf("LibDragon Inspector | %s%s (%s, %.7s) | Page %d/%d", 
-            version.branch, version.dirty ? "*" : "", version.commit_date, version.hash,
-            page+1, page_count);
-        fflush(stdout);
+        // Draw the footer (not on the crash QR page: the symbol fills the
+        // bottom right corner)
+        if (inspector_pages[page] != inspector_page_crashqr) {
+            cursor_x = XSTART;
+            cursor_y = YEND + 2;
+            cursor_columns = 64;
+            graphics_draw_box(disp, 0, YEND, 640, 240-YEND, COLOR_TEXT);
+            graphics_set_color(COLOR_BACKGROUND, COLOR_TEXT);
+            int indent = 10 - (strlen(version.branch) + (version.dirty ? 1 : 0) + strlen(version.commit_date))/2;
+            for (int i = 0; i < indent; i++) putc(' ', stdout);
+            printf("LibDragon Inspector | %s%s (%s, %.7s) | Page %d/%d", 
+                version.branch, version.dirty ? "*" : "", version.commit_date, version.hash,
+                page+1, page_count);
+            fflush(stdout);
+        }
 
         // Show the screen
 		vi_show(disp);
@@ -804,6 +868,9 @@ static void inspector(exception_t* ex, enum Mode mode) {
             first_frame = false;
             // parse version information once
             sys_get_version(&version);
+            // The walk can fault on a corrupt stack: it comes after a first
+            // frame showed the basic information.
+            crashqr_backtrace(&crash_qr, ex->regs);
             continue;
         }
 
