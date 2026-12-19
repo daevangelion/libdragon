@@ -7,13 +7,13 @@
  * 1, `mem` pointing at the frames (9 bytes per 16 samples at 4 bits, 16-byte
  * aligned, frame i of channel 0 at mem + i * #VADPCM_FRAME_BYTES), `len` the
  * sample count, and `codec` pointing at a #waveform_vadpcm_t that stays valid
- * for the waveform's lifetime. `state_size` must be 16 when the waveform
- * loops (the mixer then seeds a 16-byte decoder state kept per channel,
- * allocated once by mixer_init, and copies #waveform_vadpcm_t::loop_state
- * into it on every wrap) and may be 0 for a one-shot. Starting such a
- * waveform does not allocate. Seeking to a nonzero position needs a `read` callback that
- * restores the decoder state; a resident waveform without one is started at
- * 0 or at its loop start.
+ * for the waveform's lifetime. `state_size` must be 16: the mixer keeps a
+ * 16-byte decoder state per channel (allocated once by mixer_init, so
+ * starting the waveform does not allocate) and copies
+ * #waveform_vadpcm_t::loop_state into it on every loop wrap. Without a `read`
+ * callback the mixer can seek such a waveform to sample 0 (decoder state
+ * zero) and to its loop start only; any other seek asserts. A `read`
+ * callback that restores the decoder state lifts that limit.
  */
 #ifndef LIBDRAGON_MIXER_VADPCM_H
 #define LIBDRAGON_MIXER_VADPCM_H
