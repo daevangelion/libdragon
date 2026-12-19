@@ -978,14 +978,31 @@ static void mixer_ch_unpin_loop(int ch) {
 /** @brief Apply a VADPCM seek to the channel's codec state via WaveformRead. */
 static void mixer_vadpcm_seek(mixer_channel_t *c, int sample_pos) {
 	assert(c->flags & CH_FLAGS_VADPCM);
-	assert(c->wave && c->wave->read && c->codec_state);
-	// Two buffers: a stereo read also touches the right-plane one, even when
-	// seeking with no data to fetch.
-	samplebuffer_t tmp[2] = {{0}};
-	tmp[0].wave = c->wave;
-	tmp[0].state = c->codec_state;
-	tmp[0].state_size = c->wave->state_size;
-	c->wave->read(c->wave->ctx, tmp, sample_pos / 16, 0, true);
+	assert(c->wave && c->codec_state);
+	if (c->wave->read) {
+		// Two buffers: a stereo read also touches the right-plane one, even when
+		// seeking with no data to fetch.
+		samplebuffer_t tmp[2] = {{0}};
+		tmp[0].wave = c->wave;
+		tmp[0].state = c->codec_state;
+		tmp[0].state_size = c->wave->state_size;
+		c->wave->read(c->wave->ctx, tmp, sample_pos / 16, 0, true);
+	} else {
+		// A resident waveform described by the caller (see mixer_vadpcm.h) has
+		// no read callback: the decoder state is known at frame 0 (zero) and at
+		// the loop start (waveform_vadpcm_t::loop_state), nowhere else.
+		waveform_vadpcm_t *vc = c->wave->codec;
+		int loop_frame = c->wave->loop_len ? (waveform_loop_end(c->wave) - c->wave->loop_len) / 16 : -1;
+		bool stereo = (c->flags & CH_FLAGS_STEREO) != 0;
+		if (sample_pos == 0)
+			memset(c->codec_state, 0, 16 * (stereo ? 2 : 1));
+		else {
+			assertf(vc && vc->loop_state && sample_pos / 16 == loop_frame,
+				"waveform %s: a VADPCM waveform without a read callback cannot seek to sample %d",
+				c->wave->name, sample_pos);
+			memcpy(c->codec_state, vc->loop_state, 16 * (stereo ? 2 : 1));
+		}
+	}
 	c->vframe = sample_pos / 16;
 	int ch = c - Mixer.channels;
 	Mixer.vstate_dirty |= mixer_bit(ch);
