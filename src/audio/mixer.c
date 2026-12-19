@@ -276,6 +276,7 @@ static struct {
 	uint32_t chtbl_dirty;   ///< VADPCM channels whose SETCHANNEL is out of date
 	uint32_t vstate_dirty;  ///< VADPCM channels the CPU has re-seeded (see #mixer_vstate)
 	void *vstates;          ///< Decoder states owned by the RSP, 16 bytes per channel
+	void *seeds;            ///< CPU-side decoder seeds of resident waveforms, 16 bytes per channel
 	int hi_ch;              ///< Exclusive upper bound of channels to scan
 
 	uint32_t round_id;      ///< Id of the last round emitted
@@ -347,6 +348,10 @@ void mixer_init(int num_channels) {
 	assertf(Mixer.vstates, "Out of memory");
 	memset(Mixer.vstates, 0, num_channels * 16);
 
+	Mixer.seeds = malloc_uncached(num_channels * 16);
+	assertf(Mixer.seeds, "Out of memory");
+	memset(Mixer.seeds, 0, num_channels * 16);
+
 	// Where the RSP publishes the last round it has run (see MIX_FLUSH). Two
 	// words because that is the smallest transfer the RSP can do.
 	Mixer.round_done = malloc_uncached(8);
@@ -376,6 +381,22 @@ void mixer_init(int num_channels) {
 static inline void *mixer_vstate(int ch)
 {
 	return (uint8_t*)Mixer.vstates + ch * 16;
+}
+
+/**
+ * @brief The CPU-side decoder seed slot of a channel (16 bytes), used as the
+ * codec state of a resident waveform so that starting one does not allocate.
+ * A stereo waveform uses the slot of its channel and the next.
+ */
+static inline void *mixer_seed(int ch)
+{
+	return (uint8_t*)Mixer.seeds + ch * 16;
+}
+
+static inline bool mixer_is_seed(const void *p)
+{
+	return Mixer.seeds && (const uint8_t*)p >= (const uint8_t*)Mixer.seeds &&
+		(const uint8_t*)p < (const uint8_t*)Mixer.seeds + Mixer.num_channels * 16;
 }
 
 /** @brief Compressed frame size of a VADPCM waveform, in bytes. */
@@ -505,11 +526,17 @@ void mixer_close(void) {
 	{
 		mixer_channel_t *c = &Mixer.channels[i];
 		if ((c->flags & CH_FLAGS_RESIDENT) && c->codec_state) {
-			free_uncached(c->codec_state);
+			if (!mixer_is_seed(c->codec_state))
+				free_uncached(c->codec_state);
 			c->codec_state = NULL;
 		}
 		if (samplebuffer_is_inited(&Mixer.ch_buf[i]))
 			samplebuffer_close(&Mixer.ch_buf[i]);
+	}
+
+	if (Mixer.seeds) {
+		free_uncached(Mixer.seeds);
+		Mixer.seeds = NULL;
 	}
 
 	if (Mixer.vstates) {
@@ -1126,7 +1153,8 @@ void mixer_ch_play(int ch, waveform_t *wave)
 
 		// Free a previous resident-only codec state if switching away.
 		if ((c->flags & CH_FLAGS_RESIDENT) && c->codec_state) {
-			free_uncached(c->codec_state);
+			if (!mixer_is_seed(c->codec_state))
+				free_uncached(c->codec_state);
 			c->codec_state = NULL;
 		}
 
@@ -1146,7 +1174,14 @@ void mixer_ch_play(int ch, waveform_t *wave)
 		if (resident) {
 			c->flags |= CH_FLAGS_RESIDENT;
 			if (wave->state_size) {
-				c->codec_state = malloc_uncached(ROUND_UP(wave->state_size, 16));
+				int state_bytes = ROUND_UP(wave->state_size, 16);
+				// A state that fits the channel's own seed slot (two for a
+				// stereo waveform) needs no allocation: starting a sound must
+				// not touch the heap.
+				if (state_bytes <= 16 * wave->channels)
+					c->codec_state = mixer_seed(ch);
+				else
+					c->codec_state = malloc_uncached(state_bytes);
 				assertf(c->codec_state, "Out of memory");
 				memset(c->codec_state, 0, wave->state_size);
 			}
