@@ -1037,6 +1037,9 @@ typedef enum {
  */
 #define WAVEFORM_UNKNOWN_LEN     WAVEFORM_MAX_LEN
 
+/* Resident VADPCM waveforms: #waveform_vadpcm_t and frame sizes. */
+#include "mixer_vadpcm.h"
+
 #ifdef __cplusplus
 }
 #endif
