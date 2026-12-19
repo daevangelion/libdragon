@@ -8,9 +8,10 @@
  * aligned, frame i of channel 0 at mem + i * #VADPCM_FRAME_BYTES), `len` the
  * sample count, and `codec` pointing at a #waveform_vadpcm_t that stays valid
  * for the waveform's lifetime. `state_size` must be 16 when the waveform
- * loops (the mixer then keeps a 16-byte decoder state per channel and copies
- * #waveform_vadpcm_t::loop_state into it on every wrap) and may be 0 for a
- * one-shot. Seeking to a nonzero position needs a `read` callback that
+ * loops (the mixer then seeds a 16-byte decoder state kept per channel,
+ * allocated once by mixer_init, and copies #waveform_vadpcm_t::loop_state
+ * into it on every wrap) and may be 0 for a one-shot. Starting such a
+ * waveform does not allocate. Seeking to a nonzero position needs a `read` callback that
  * restores the decoder state; a resident waveform without one is started at
  * 0 or at its loop start.
  */
